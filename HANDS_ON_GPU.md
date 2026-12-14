@@ -7,6 +7,18 @@ If something differs, that's a real "problem I hit" story: write down what you s
 
 ---
 
+## The quick way: run everything with one script
+```bash
+bash scripts/run_gpu_suite.sh
+```
+It runs steps 2–11 below one after another (about 20–40 minutes) and saves every output in `gpu_results/`:
+`SUMMARY.txt` (the key lines), `ALL_RESULTS.txt` (everything), and one file per step. A failing step is recorded and the
+script carries on. Experiments that need a code change (no `+1` padding, no cache blocking) run on a temporary copy, so
+the project itself is never modified. It also measures this machine's CPU memory bandwidth with `tests/memory_bandwidth.cpp`,
+for the "memory-bandwidth bound" comparison. The steps below explain what each part does and how to read it.
+
+---
+
 ## Step 1. Get the code onto the GPU machine
 Either push the repo to a private GitHub repo and `git clone` it there, or copy it:
 ```bash

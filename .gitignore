@@ -6,3 +6,4 @@ __pycache__/
 # downloaded / generated model files (500 MB); the tiny test model in models/test/ IS kept
 models/*
 !models/test/
+gpu_results/
