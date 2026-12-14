@@ -1,0 +1,8 @@
+# build folders made by CMake (build/, build-asan/, build-dbg/, ...)
+build*/
+# the Python virtual environment from HANDS_ON_CPU.md
+.venv/
+__pycache__/
+# downloaded / generated model files (500 MB); the tiny test model in models/test/ IS kept
+models/*
+!models/test/
