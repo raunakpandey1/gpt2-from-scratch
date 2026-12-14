@@ -97,7 +97,7 @@ AVX2 + FMA multiplies-and-adds 8 floats per instruction;
 OpenMP splits output rows across cores, since they're independent; and cache tiling uses 32 weight rows
 (96 KB, fits in L2) for up to 16 tokens before moving on. GELU is applied inside the same loop instead of in a second pass."
 - *Follow-up: could the dot product go faster?* "Yes: an FMA takes a few cycles to finish, and with one running total each FMA waits for the previous one. Two or four independent totals let them overlap. But decode is memory-bound, so I kept the simpler single-total version: the CPU is mostly waiting for memory anyway."
-- *Follow-up: `schedule(static)` vs `dynamic`?* "Static for `linear` (every row is the same work). Dynamic for attention, because later tokens see more history, so the jobs are uneven."
+- *Follow-up: `schedule(static)` vs `dynamic`?* "Dynamic for both, for different reasons. In attention, later tokens see more history, so the jobs are uneven. In `linear` every row is the same work, so I started with static, but on my M1 thread scaling flattened from 4 to 8 threads: the 4 slow efficiency cores got equal shares and the fast cores waited for them. Dynamic scheduling took 8 threads from 31.7 to 42.8 tokens/s."
 - *Follow-up: does tiling help decode?* "No. With one token each weight is used once, so there's nothing to reuse. It helps prefill."
 
 ### Q6. "Decode is memory-bound." Prove it.
@@ -256,7 +256,19 @@ Keep each story under 2 minutes. End with what you learned.
 - "This was solo, so I treated the tests as my reviewer. Every change had to pass `ctest`, `--check` and the NumPy comparison. At TCS and
   Classavo I worked in teams with code reviews, and I wrote this project so another person could read it: every file has a short explanation at the top."
 
-### Story G: "Tell me about improving code quality / a refactor."
+### Story G: "Tell me about a performance problem you diagnosed." (this one happened to you, with your own numbers)
+- **S:** On my M1 MacBook Air, decode ran at about 32 tokens/s with 8 threads.
+- **T:** Find out what limited it: memory or math?
+- **A:** I ran a thread-scaling experiment with `OMP_NUM_THREADS` = 1, 2, 4, 8. Speed nearly doubled from 1 to 2 to 4 threads, so it was
+  compute-bound (implied bandwidth only ~16 of ~68 GB/s). But 4 → 8 threads gave **nothing**. The M1 has 4 performance cores and 4 slower
+  efficiency cores, and my matmul used `schedule(static)`, which gives every thread an equal share, so the fast cores sat idle waiting for
+  the slow ones. I changed it to `schedule(dynamic)`, where threads grab the next tile when they finish.
+- **R:** 8 threads went from 31.7 to **42.8 tokens/s, +35%**. The output stayed bit-identical (the KV-cache test, the NumPy check and a
+  before/after comparison all agree), because scheduling changes which core computes a tile, not how it's computed.
+- **Learned:** Measure scaling, not just speed. A flat line in a scaling curve tells you exactly where to look, and the
+  "obvious" choice (equal work → static) depends on the hardware being uniform.
+
+### Story H: "Tell me about improving code quality / a refactor."
 - **S:** The engine worked, but it was written in dense, "clever" C++: single-letter buffers (`x`, `ln`, `qkv`, `att`), a template
   struct for the weights, lambdas, STL algorithm tricks. Someone new could not follow it, and neither could I explain every line quickly.
 - **T:** Make it readable for a C++ beginner WITHOUT changing a single output number. In numeric code a refactor can silently change results.
@@ -341,7 +353,7 @@ The full step-by-step runs, with fill-in tables, are in [HANDS_ON_CPU.md](HANDS_
 - 124M parameters ≈ 498 MB in float32. 12 layers, 12 heads × 64 = 768 wide, 1024 max tokens, 50,257 tokens in the vocab.
 - KV cache, full context: 75.5 MB. Arena: ~110 MB.
 - Decode = memory-bound (≈ bandwidth ÷ 498 MB). Prefill = compute-bound.
-- CPU: mmap, arena, AVX2 FMA (8 floats per instruction), OpenMP static/dynamic, 32×16 cache tiles, GELU fused.
+- CPU: mmap, arena, AVX2 FMA (8 floats per instruction), OpenMP dynamic scheduling (+35% at 8 threads on M1's mixed cores), 32×16 cache tiles, GELU fused.
 - GPU: upload once, ~124 launches per token, 4 bytes back; coalescing; warp shuffle (5 steps); tiled matmul with `+1` padding; warp-per-row GEMV with float4; online softmax (m, l, o, rescale by exp(m_old − m_new)).
 - Tests: NumPy referee (3e-7), `--check` (0), tokenizer 16/16, ASan clean, `--test` every kernel.
 - Next steps: fp16/int8 weights, CUDA Graphs, batching, Tensor Cores, paged KV cache.

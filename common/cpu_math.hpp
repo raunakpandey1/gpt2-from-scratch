@@ -107,9 +107,11 @@ inline void linear(float* output, const float* input, const float* weight, const
     const size_t tokens_per_tile = 16;
     const size_t num_output_tiles = (out_size + outputs_per_tile - 1) / outputs_per_tile;   // rounded up
 
-    // Split the output tiles between the CPU cores. schedule(static) = each core gets an equal share.
+    // Split the output tiles between the CPU cores. schedule(dynamic) = each thread grabs the next tile when it
+    // finishes, so faster cores do more tiles. (schedule(static), equal shares up front, made the 4 fast cores of an
+    // Apple M1 wait for its 4 slow efficiency cores: 8 threads were no faster than 4. Dynamic: 31.7 -> 42.8 tok/s.)
     // The if(...) skips threading for tiny jobs, where starting the threads costs more than it saves.
-#pragma omp parallel for schedule(static) if (out_size * num_tokens * in_size > 200000)
+#pragma omp parallel for schedule(dynamic) if (out_size * num_tokens * in_size > 200000)
     for (size_t tile = 0; tile < num_output_tiles; ++tile) {
         // This tile's outputs: first_output .. end_output - 1
         const size_t first_output = tile * outputs_per_tile;

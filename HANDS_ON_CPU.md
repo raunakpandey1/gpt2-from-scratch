@@ -51,11 +51,13 @@ ctest --test-dir build
 
 ## Step 5. The tiny test model (no download)
 ```bash
-M="--model models/test/test_model.bin --vocab models/test/vocab.hex --merges models/test/merges.hex"
-./build/gpt2_cpu $M --prompt "The quick brown fox" --steps 20 --bench
-./build/gpt2_cpu $M --check
+M=(--model models/test/test_model.bin --vocab models/test/vocab.hex --merges models/test/merges.hex)
+./build/gpt2_cpu "${M[@]}" --prompt "The quick brown fox" --steps 20 --bench
+./build/gpt2_cpu "${M[@]}" --check
 printf "I'm here" | ./build/tokenize models/test/vocab.hex models/test/merges.hex
 ```
+`M=( … )` is a **list** of 6 words and `"${M[@]}"` pastes them in as 6 separate words. (Writing `M="…"` and `$M` works in
+bash but NOT in zsh, the Mac's shell: zsh passes the whole string as one word and the engine says `unknown option`.)
 **You should see:**
 - The `[load]` line: `layers=2 heads=2 embd=128 … | scalar, 8 threads`. `scalar` = no AVX2 (Apple chip); `8 threads` = OpenMP works.
 - Gibberish text. That's correct: the tiny model has **random** weights. It exists to test the plumbing in seconds.

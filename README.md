@@ -107,9 +107,9 @@ from the project folder, because the program looks for `models/...` relative to 
 
 ### 2c. Try the tiny test model (included, no download)
 ```bash
-M="--model models/test/test_model.bin --vocab models/test/vocab.hex --merges models/test/merges.hex"
-./build/gpt2_cpu $M --prompt "The quick brown fox" --steps 20 --bench
-./build/gpt2_cpu $M --check
+M=(--model models/test/test_model.bin --vocab models/test/vocab.hex --merges models/test/merges.hex)
+./build/gpt2_cpu "${M[@]}" --prompt "The quick brown fox" --steps 20 --bench
+./build/gpt2_cpu "${M[@]}" --check
 ```
 The tiny model has **random** weights, so its text is gibberish. That's expected: it exists so you
 can test the whole pipeline in seconds.

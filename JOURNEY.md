@@ -159,8 +159,8 @@ First, **measure where the time goes.** Almost all of it is in `linear()` → `d
 1. **SIMD (`dot_product`).** AVX2 + FMA does `acc += a*b` on 8 floats per instruction. The 8 partial
    totals are added up at the end. (Chips without AVX2, like Apple's, use the plain loop: same answer, slower.)
 2. **OpenMP (`linear`, `attention`).** Output rows are independent, so `#pragma omp parallel for` splits them
-   across cores. `schedule(static)` for `linear` (equal work per row). `schedule(dynamic)` for `attention`,
-   because later tokens see more history, so they have more work.
+   across cores. `schedule(dynamic)` for both: in `attention` because later tokens see more history, so they have more
+   work; in `linear` because of Problem 12 below (cores of different speeds).
    **Problem 8: threads sharing one buffer.** If all threads wrote attention scores into the same row, they'd
    overwrite each other (a data race). **Fix:** each thread gets its own row: `score_rows + current_thread_index() * context_length`.
 3. **Cache tiles (`linear`).** Take 32 weight rows (96 KB, fits in the L2 cache) and use them for up to 16 tokens
@@ -181,6 +181,12 @@ I kept the simpler layout. Lesson: measure, don't assume.
 
 **Safety net.** An AddressSanitizer + UBSan build (`-DENABLE_ASAN=ON`) runs clean: no out-of-bounds reads, no
 use-after-free, no undefined behavior.
+
+**Problem 12: on an Apple M1, 8 threads were no faster than 4.** `linear()` first used `schedule(static)`, since every row is the same
+work. A thread-scaling run (`OMP_NUM_THREADS` = 1, 2, 4, 8) gave 9.2, 18.0, 31.6, 31.7 tokens/s: near-perfect scaling, then a flat line.
+Memory wasn't the limit (~16 of ~68 GB/s). The M1 has 4 performance and 4 efficiency cores, and equal shares made the fast cores wait for the
+slow ones. **Fix:** `schedule(dynamic)`, so threads take the next tile when they finish. Result: 9.5, 17.3, 31.5, **42.8** tokens/s (+35% at 8
+threads), with bit-identical output.
 
 ---
 

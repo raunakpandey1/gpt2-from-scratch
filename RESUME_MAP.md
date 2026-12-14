@@ -135,8 +135,12 @@ Companion files: [BEGINNER_GUIDE.md](BEGINNER_GUIDE.md) (the C++/CUDA ideas used
 ### "AVX2 and OpenMP"
 - **AVX2 (SIMD, the actual vectorization):** `dot_product()` in `cpu_math.hpp`: `_mm256_fmadd_ps` does 8 multiply-adds in one instruction;
   `#if defined(__AVX2__)` chooses it at compile time, with a plain loop otherwise. The `[load]` line prints `AVX2+FMA` or `scalar`.
-- **OpenMP (multithreading, not vectorization):** `#pragma omp parallel for` in `linear()` (`schedule(static)`: equal rows) and `attention()`
+- **OpenMP (multithreading, not vectorization):** `#pragma omp parallel for` in `linear()` (`schedule(dynamic)`: see the M1 story below) and `attention()`
   (`collapse(2) schedule(dynamic)`: later tokens have more work).
+- **A tuning result you measured yourself (M1):** `linear()` used `schedule(static)`, equal shares per thread. Thread scaling showed 1→2→4
+  threads nearly doubling each time, but 4→8 gave nothing (31.6 → 31.7 tok/s). The M1 has 4 fast and 4 slow efficiency cores, and with
+  equal shares the fast cores waited for the slow ones. Switching to `schedule(dynamic)` (threads grab tiles as they finish) took 8 threads to
+  **42.8 tok/s (+35%)**, with bit-identical output, because scheduling only changes which core computes a tile, not how.
 - **Honest note for this laptop:** Apple Silicon has no AVX2, so it runs the scalar loop. Measure AVX2 on an Intel/AMD machine (HANDS_ON_GPU.md, step 11).
 - **They'll ask:** *Why not multiple accumulators in the dot product?* "FMA latency would overlap better, but decode is memory-bound, so it barely matters; I kept it simple."
 
