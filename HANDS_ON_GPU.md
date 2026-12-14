@@ -104,9 +104,9 @@ cmake -S . -B build16 -DCMAKE_BUILD_TYPE=Release -DCMAKE_CUDA_FLAGS="-DMATMUL_TI
 - `[bench] attention for a 1024-token prompt`: `flash` vs `naive (50.3 MB score matrix)`.
 - **Read it like this:**
   - `gemv` GB/s close to the spec-sheet bandwidth = the decode matmul is memory-bound and doing its job.
-  - Whole-model decode GB/s well BELOW the spec: something other than reading weights costs time. With ~124 kernel launches per token
-    at a few microseconds each, launch overhead is a real share for a model this small; step 10 (Nsight Systems) shows it.
-    That's why CUDA Graphs is my next step.
+  - Whole-model decode GB/s below the gemv number: the small kernels (LayerNorm, attention, residual adds) and the short gaps between
+    launches add time. Step 10 (Nsight Systems) measures how much: on an RTX 2080 Ti the GPU was busy 93% of each decode step, so the
+    gaps cost only ~7%, and CUDA Graphs could gain at most that.
   - `tiled` vs `cuBLAS` at n = 1024: the gap is register tiling, double buffering and Tensor Cores, which cuBLAS has and mine doesn't.
 
 ## Step 9. Nsight Compute: why each kernel is as fast as it is
@@ -117,7 +117,9 @@ ncu --set full -k regex:"gemv_warp|matmul_tiled|flash_attention_kernel" --launch
     ./build/gpt2_cuda --prompt "The meaning of life is" --steps 3
 ncu --import gpt2_kernels.ncu-rep --page details > ncu_report.txt     # text version; or open the .ncu-rep in the Nsight Compute GUI
 ```
-If it says `ERR_NVGPUCTRPERM`, the driver only lets admins read counters: run the same command with `sudo` (or ask the machine's admin).
+If it says `ERR_NVGPUCTRPERM`, the driver only lets admins read counters (the driver setting `RmProfilingAdminOnly: 1`): run the same
+command with `sudo`, or ask the machine's admin to allow profiling for your user. Without that, `ncu` records nothing: use Nsight
+Systems (step 10) and the bandwidth arithmetic instead.
 
 **What to read, per kernel** (section names as they appear in the report):
 | Section | Line to look at | What it tells you |

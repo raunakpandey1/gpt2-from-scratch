@@ -96,8 +96,9 @@ one. Using the "textbook" GELU gives slightly different numbers. **Fix:** copy G
 final LayerNorm → scores. Only the last token is scored, using the token table again ("weight tying").
 
 **Checked by.** `--dump-logits` writes all 50,257 scores; `reference_numpy.py --logits` compares them.
-Tiny test model: max difference 3e-7, same top token: **PASS**. A random model with real GPT-2 124M shapes:
-max difference about 1e-4 (float32 vs float64 rounding), same top token: **PASS**.
+Tiny test model: max difference 7e-7, same top token: **PASS**. Real GPT-2 124M, prompt "The meaning of life is":
+max difference 2.3e-4 on an Apple M1 and 4.7e-5 on an Intel Xeon (float32 vs float64 rounding, on scores around 95 in size),
+same top token (" not"): **PASS**.
 
 **Why a random 124M-shaped model too?** It runs the exact same math at full size, so the speed numbers
 and memory numbers are real, even though the text is nonsense.
@@ -147,8 +148,10 @@ text. **Fix: `--check`** runs the prompt both ways: all at once (one `forward` c
 (every step uses the cache). The scores must match. Result: max difference **0**, **PASS**. It's in `ctest`,
 so every build re-checks it.
 
-**Measured.** `--bench` vs `--bench --no-kv-cache` on a 2-core cloud machine (124M-shaped weights, 10-token
-prompt): **~38 tokens/s with the cache vs ~8.4 without.** The gap grows with longer text.
+**Measured** (`--bench` vs `--bench --no-kv-cache`, real GPT-2, 40 new tokens, identical text both ways):
+Apple M1: **~35 tokens/s with the cache vs 2.8 without (~12×)**. Intel Xeon W-2145 (AVX2): **120 vs 22 (5.4×)**.
+RTX 2080 Ti: **796 vs 122 (6.5×)**. Without the cache, those 40 tokens cost 975 token-passes instead of 39, and the gap grows
+with the square of the length.
 
 ---
 
@@ -169,15 +172,17 @@ First, **measure where the time goes.** Almost all of it is in `linear()` → `d
    block reserved at startup (~110 MB). The token loop never calls `new`/`malloc`.
 5. **GELU inside `linear()`.** It's applied while the value is still in a register, not in a second pass over memory.
 
-**The key insight: decode is limited by memory, not math.** One new token needs about 124 million
-multiply-adds (one per weight) but must read all ~498 MB of weights. On this machine memory delivers ~19 GB/s:
-19 GB/s ÷ 498 MB ≈ **38 tokens/s, exactly what `--bench` measured.** So more math tricks can't help decode.
-Only reading fewer bytes can (16-bit or 8-bit weights, a natural next step). The prompt (prefill) is the
-opposite: each weight is reused for every prompt token, so it's limited by math, and SIMD and threads help it directly.
-
-**An idea that didn't work.** Storing the KV cache per head ("head-major") looked like it should suit the CPU cache better. I tried it: at a
-700-token context the speed was the same within noise (28.4 vs 28.4, and 27.9 vs 29.1 tokens/s on two runs).
-I kept the simpler layout. Lesson: measure, don't assume.
+**The key insight: is decode limited by memory or by math? It depends on the CPU, and I measured both.** One new token needs
+about 124 million multiply-adds (one per weight) and must read all ~498 MB of weights, so tokens/s × 0.498 GB is the
+memory speed decode uses. `tests/memory_bandwidth.cpp` measures what the machine can actually deliver.
+- **Intel Xeon W-2145 (AVX2, 8 cores): memory-bound.** 120 tokens/s × 0.498 GB = **59.7 GB/s, 88% of the 68.1 GB/s** the memory
+  test measured. Decode scaling over 1/2/4/8 threads (26 → 49 → 87 → 120 tokens/s) has the same shape as the memory test's
+  (13 → 25 → 47 → 68 GB/s). More math tricks can't help; only reading fewer bytes can (16-bit or 8-bit weights).
+- **Apple M1 (no AVX2, so the plain loop): compute-bound.** ~35–43 tokens/s = only 16–21 of ~60 GB/s, and speed kept rising
+  with cores. Without SIMD the math is too slow to reach the memory wall.
+The prompt (prefill) is different again: each weight is reused for every prompt token, so it's limited by math, and SIMD,
+threads and cache blocking help it directly (blocking: **+51% on the Xeon** for a 400-token prompt, 553 vs 366 tokens/s,
+identical scores; about +10–25% on the M1, whose large shared L2 holds most of a weight table anyway).
 
 **Safety net.** An AddressSanitizer + UBSan build (`-DENABLE_ASAN=ON`) runs clean: no out-of-bounds reads, no
 use-after-free, no undefined behavior.
@@ -221,11 +226,41 @@ The order the kernels were written, simplest first, each tested against `cpu_mat
 7. **cuBLAS comparison.** `--matmul cublas` swaps my matmul for NVIDIA's library, to see how close mine gets.
    cuBLAS reads matrices column by column, so I ask it for `Yᵀ = W·Xᵀ`, which is my row-by-row `Y`.
 
-**Problem 10: no GPU while writing.** The build machine had no NVIDIA GPU. So: (a) every kernel was
-compile-checked for both the CPU side and the GPU side (for an RTX 20-series / T4 class GPU), (b) the fused attention
-kernel's exact logic was simulated in Python, tile by tile, and compared with plain attention (5/5 cases pass),
-and (c) `--test` was written so that on a real GPU, every kernel is checked against the CPU code in one command.
-**Run `./build/gpt2_cuda --test` and `--bench` on Colab or your GPU, and use those numbers.**
+**Problem 10: no GPU while writing.** The laptop has no NVIDIA GPU. So: (a) every kernel was compile-checked for both the CPU
+side and the GPU side, and (b) `--test` was written so that on a real GPU every kernel is checked against the CPU code in one
+command, plus `scripts/run_gpu_suite.sh` to run every test, benchmark and profile in one go. **Result on an RTX 2080 Ti:
+everything passed on the first run**: all 13 kernel tests (max difference ≤ 3e-6), the whole model GPU vs CPU with all three
+attention/matmul variants (scores within ~2e-4, same top token), identical greedy text, and compute-sanitizer memcheck
+(0 errors) and racecheck (0 hazards).
+
+**Measured on the RTX 2080 Ti (616 GB/s memory, 68 SMs):**
+| | Result |
+|---|---|
+| decode, whole model | ~796 tokens/s (6.5× faster than without the KV cache) |
+| `gemv_warp` (decode matmul) | 497 GB/s = 81% of peak; the 154 MB vocabulary projection alone: 577 GB/s = 94% |
+| my gemv vs cuBLAS, 1 token | 0.019 ms vs 0.263 ms: mine ~14× faster (cuBLAS's general GEMM isn't tuned for one token, and needs a separate bias pass); whole model 795 vs 692 tokens/s |
+| my tiled matmul vs cuBLAS, 256–1024 tokens | ~1.5 vs ~11 TFLOP/s: cuBLAS ~7× faster (400-token prefill: 50 ms vs 17 ms) |
+| flash vs naive attention, 1024-token prompt | 1.04 ms vs 7.7 ms (7.4× faster; naive stores a 50 MB score matrix) |
+| occupancy (`--info`) | matmul_tiled 100%, gemv_warp 75%, flash_attention 38% |
+
+**Problem 13: launch overhead was smaller than I expected.** ~124 small kernels per token sounded like launch overhead would
+dominate. Nsight Systems showed exactly 124 launches per token and, per token, one 4-byte token id up and one 4-byte answer
+back, but the GPU was **busy 93% of each decode step**: the gaps between kernels add up to only ~7%. `gemv_warp` is 77% of the
+step. So the decode limit is the matmul's memory bandwidth, and CUDA Graphs (removing the gaps) could gain at most ~7%.
+
+**Problem 14: my flash attention kernel was SLOWER for decode at long context.** 7.4× faster for a 1024-token prompt, but at a
+400-token context, decode ran at 433 tokens/s with it versus 637 with the naive kernels (-32%). With one new token, the flash kernel
+starts only 12 blocks (one per head) on a 68-SM GPU, only 1 of each block's 4 warps has a query, and it walks the 400 keys one
+tile after another: most of the GPU sits idle. The naive scores kernel spreads the keys over 256 threads per block. The known fix
+is to split the keys across many blocks and merge their partial results ("split-KV", as in Flash-Decoding).
+
+**Problem 15: the best tile size depends on the prompt length.** 32×32 tiles were 11% faster for 1024 tokens (3.11 vs 3.48 ms),
+but for a 5-token prompt 16×16 tiles made prefill 1.8× faster (4.6 vs 8.2 ms): with 32-row tiles and 5 tokens, 27 of every 32 rows
+are empty work. Both have 100% occupancy; the difference is wasted threads, not occupancy.
+
+**Not done: Nsight Compute.** The GPU I used only lets administrators read the hardware performance counters, so the `ncu`
+steps in `scripts/run_gpu_suite.sh` (memory throughput %, stall reasons, measured bank conflicts) are still to be run on a GPU
+where counters are enabled.
 
 ---
 
@@ -262,11 +297,15 @@ produces text. **Fix: prove equality before and after.**
 
 ## What I'd do next
 
-1. **16-bit or 8-bit weights.** Decode is limited by memory, so halving the bytes should nearly double tokens/s.
-2. **Batching several prompts.** Each weight read would serve several users, turning decode from memory-bound into math-bound.
-3. **CUDA Graphs.** Record the ~124 launches once and replay them, removing per-launch overhead.
-4. **Tensor Cores** for the prompt matmul (needs 16-bit data).
-5. **Paged KV cache** (like vLLM) so many conversations can share GPU memory without reserving 1024 positions each.
+1. **16-bit or 8-bit weights.** Decode is limited by memory (on the GPU and on the AVX2 CPU), so halving the bytes should nearly
+   double tokens/s.
+2. **Split-KV attention for decode** (Problem 14), so long contexts use the whole GPU.
+3. **A faster prefill matmul:** register tiling (each thread computes several outputs), double buffering, and Tensor Cores with 16-bit data, to close
+   the ~7× gap to cuBLAS; and pick the tile size by prompt length (Problem 15).
+4. **Batching several prompts.** Each weight read would serve several users, turning decode from memory-bound into math-bound.
+5. **An ARM NEON path for `dot_product()`**, so Apple Silicon gets SIMD too.
+6. **CUDA Graphs.** Record the ~124 launches once and replay them. Measured ceiling: ~7% (Problem 13).
+7. **Paged KV cache** (like vLLM) so many conversations can share GPU memory without reserving 1024 positions each.
 
 ---
 

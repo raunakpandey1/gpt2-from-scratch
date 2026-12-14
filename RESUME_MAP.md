@@ -120,10 +120,11 @@ Companion files: [BEGINNER_GUIDE.md](BEGINNER_GUIDE.md) (the C++/CUDA ideas used
 - **One breath:** "Per new token, the model reads every weight once (~498 MB) but does only ~1 multiply-add per weight. A CPU can do far more
   math than that per byte, so the speed limit is how fast memory delivers the weights: tokens/s × 498 MB ≈ the machine's memory bandwidth."
 - **Batch size 1** = one conversation at a time. With 8 prompts at once, each weight read would serve 8 tokens, and it would become math-bound.
-- **Show it:** `--bench` prints this calculation on its last line ("decode reads ~498 MB … → ~X GB/s").
-  **Use YOUR number from HANDS_ON_CPU.md step 10**, and compare it with the machine's known memory bandwidth.
-  Careful: on the M1 (no AVX2) decode reaches only ~20 of ~68 GB/s, so it's compute-limited there; the memory wall shows up with AVX2
-  on x86 (HANDS_ON_GPU.md step 11). Saying exactly this is a strong answer.
+- **Show it:** `--bench` prints this calculation on its last line ("decode reads ~498 MB … → ~X GB/s"), and `tests/memory_bandwidth.cpp`
+  measures what the machine can deliver.
+- **Your measurements:** Intel Xeon W-2145 (AVX2): **120 tok/s = 59.7 GB/s, 88% of the measured 68.1 GB/s**, and decode scaling over
+  1/2/4/8 threads (26/49/87/120 tok/s) follows the same curve as the bandwidth test (13/25/47/68 GB/s): **memory-bound.** Apple M1 (no AVX2):
+  ~43 tok/s = ~21 of ~60 GB/s and still rising with cores: **compute-bound.** Saying both, with the reason (no SIMD on the M1), is the strongest answer.
 - **They'll ask:** *And prefill?* "Each weight is reused for every prompt token, so prefill is compute-bound; SIMD and threads help it."
   *What would make decode faster?* "Fewer bytes: 16-bit or 8-bit weights."
 
@@ -141,7 +142,8 @@ Companion files: [BEGINNER_GUIDE.md](BEGINNER_GUIDE.md) (the C++/CUDA ideas used
   threads nearly doubling each time, but 4→8 gave nothing (31.6 → 31.7 tok/s). The M1 has 4 fast and 4 slow efficiency cores, and with
   equal shares the fast cores waited for the slow ones. Switching to `schedule(dynamic)` (threads grab tiles as they finish) took 8 threads to
   **42.8 tok/s (+35%)**, with bit-identical output, because scheduling only changes which core computes a tile, not how.
-- **Honest note for this laptop:** Apple Silicon has no AVX2, so it runs the scalar loop. Measure AVX2 on an Intel/AMD machine (HANDS_ON_GPU.md, step 11).
+- **Measured on an Intel Xeon W-2145:** the `[load]` line says `AVX2+FMA`; decode 120 tok/s (vs ~43 on the M1 without SIMD); cache blocking
+  +51% on a 400-token prefill. Apple Silicon has no AVX2 and runs the scalar loop; an ARM NEON path would be the next improvement.
 - **They'll ask:** *Why not multiple accumulators in the dot product?* "FMA latency would overlap better, but decode is memory-bound, so it barely matters; I kept it simple."
 
 ---
@@ -200,7 +202,10 @@ About **124 launches per token**: 1 embedding + 12 × 10 + final LayerNorm + sco
 - **One breath:** "Keys and values stream through shared memory 32 at a time. Each query keeps a running max, a running sum of
   exp(score − max), and a running weighted sum of values, all in registers. When a bigger score shows up, I multiply the old sums by
   exp(old_max − new_max). At the end, output = weighted sum / running sum. The tokens × tokens score matrix never exists."
-- **Numbers:** naive at 1024 tokens × 12 heads stores 12 × 1024 × 1024 × 4 B ≈ 50 MB and moves it ~4 times. `--bench` times both.
+- **Numbers:** naive at 1024 tokens × 12 heads stores 12 × 1024 × 1024 × 4 B ≈ 50 MB and moves it ~4 times. On an RTX 2080 Ti:
+  **1.04 ms vs 7.7 ms (7.4× faster)** for a 1024-token prompt.
+- **The honest twist (a great answer):** for **decode** at a 400-token context it was **32% slower** (433 vs 637 tok/s): one query →
+  only 12 blocks on 68 SMs, 1 of 4 warps busy. Fix: split-KV (Flash-Decoding), spreading the keys over many blocks.
 - **They'll ask:** *Why is rescaling correct?* "exp(s − old_max) × exp(old_max − new_max) = exp(s − new_max)."
   *How is work split?* "One block = 16 queries of one head; 4 warps × 4 queries; lane j scores key j; lane d owns outputs d and d+32."
   *Causal mask?* "`visible_keys` per query, and tiles entirely in the future are never loaded."
@@ -216,19 +221,28 @@ About **124 launches per token**: 1 embedding + 12 × 10 + final LayerNorm + sco
   `-DMATMUL_TILE=16` rebuilds the matmul with 16×16 tiles; `__launch_bounds__(128)` on the attention kernel.
 - **One breath:** "Occupancy = active warps per SM / maximum. More warps let the GPU hide memory waits. It's limited by registers and shared
   memory per block. I compared 32×32 vs 16×16 tiles and measured, because higher occupancy isn't automatically faster."
-- **Status:** do HANDS_ON_GPU.md step 7 so you can quote YOUR occupancy numbers and the 16 vs 32 timing.
+- **Your measurements (RTX 2080 Ti, `--info`):** matmul_tiled 100% (both tile sizes), gemv_warp 75% (70 registers), flash attention 38%
+  (20 KB shared memory, 66 registers). Tiles: 32×32 was 11% faster for 1024 tokens; 16×16 was 1.8× faster for a 5-token prompt (32-row
+  tiles waste 27 of 32 rows on 5 tokens). Same occupancy, very different speed: occupancy isn't the whole story.
 
 ### "against cuBLAS baselines"
 - **Where:** `--matmul cublas` (whole model) and `bench_kernels()` in `cuda/main.cu` (single matmul, 1/64/256/1024 tokens).
 - **One breath:** "cuBLAS is NVIDIA's tuned library. It stores matrices column-major and I store row-major, so I ask it for
-  Yᵀ = W·Xᵀ, which is exactly my row-major Y, with no copies." *How close are you?* Quote your HANDS_ON_GPU numbers.
-  "cuBLAS adds register tiling, double buffering and Tensor Cores: those are my next steps."
+  Yᵀ = W·Xᵀ, which is exactly my row-major Y, with no copies."
+- **Your measurements (RTX 2080 Ti):** long prompts: mine ~1.5 vs cuBLAS ~11 TFLOP/s, **cuBLAS ~7× faster** (400-token prefill 50 vs 17 ms).
+  One token: mine 0.019 vs cuBLAS 0.263 ms, **mine ~14× faster**; whole-model decode 795 vs 692 tok/s on my kernels.
+- **Why cuBLAS wins on big matrices:** register tiling (each thread computes a block of outputs, reusing each shared-memory value many
+  times), double buffering (loading the next tile while computing this one), and hand-tuned code. Not Tensor Cores: on this Turing GPU
+  they only do 16-bit math, and this is float32. **Why mine wins for one token:** a general GEMM isn't tuned for matrix × vector, and
+  cuBLAS needs a separate bias/GELU pass.
 
 ### "under Nsight Compute"
 - **What it is:** NVIDIA's per-kernel profiler (`ncu`). It reports memory throughput (% of peak), achieved occupancy, and *why* warps stall.
-- **Status:** the commands and what to read are in HANDS_ON_GPU.md, step 9. **Run them before the interview** so you can say:
-  "`gemv_warp` reaches X% of DRAM bandwidth, which confirms decode is memory-bound; `matmul_tiled` is limited by …".
-  (Nsight **Systems**, `nsys`, is the timeline view: launch gaps and copies between kernels.)
+- **Status: NOT run.** The GPU I used only lets administrators read the hardware performance counters (`ERR_NVGPUCTRPERM`), so `ncu`
+  produced no data. Don't claim Nsight Compute results. What you DID measure: **Nsight Systems** (`nsys`, the timeline view): 124
+  launches per token, one 4-byte copy each way per token, GPU busy 93% of each decode step, `gemv_warp` 77% of it. Plus your own
+  bandwidth math: gemv at 497 GB/s = 81% of the 616 GB/s peak. If asked: "I profiled with Nsight Systems; Nsight Compute needs
+  counter access, which the machine I had restricted to admins. From the timeline and bandwidth math, gemv is at 81–94% of peak."
 
 ---
 
@@ -239,5 +253,5 @@ About **124 launches per token**: 1 embedding + 12 × 10 + final LayerNorm + sco
 | roughly 800 lines of C++17 | ~1,020 code lines now (~780 before the readability rewrite) | "~1,000 lines of C++17" |
 | roughly 1,200 lines of CUDA | ~1,150 lines incl. comments, ~870 code lines | "~1,100 lines of CUDA (kernels, engine, tests)" |
 | AVX2 and OpenMP **vectorization** | AVX2 = vectorization, OpenMP = multithreading | "AVX2 vectorization and OpenMP multithreading" |
-| tuned occupancy and fusion against cuBLAS **under Nsight Compute** | tools are built (`--info`, `MATMUL_TILE`, `--matmul cublas`, fused bias+GELU); the Nsight runs are HANDS_ON_GPU.md steps 7–10 | true once you've run those steps; until then "built occupancy and cuBLAS comparison tooling" |
-| profiling showed decode is memory-bound | `--bench` prints the bandwidth calculation | quote your own `--bench` number and machine |
+| tuned occupancy and fusion against cuBLAS **under Nsight Compute** | occupancy, tile sizes, fusion and cuBLAS are all measured; **Nsight Compute could not run** (admin-only counters); Nsight Systems did | "…against cuBLAS baselines, profiled with Nsight Systems" |
+| profiling showed decode is memory-bound | **true on the AVX2 Xeon** (88% of measured bandwidth); compute-bound on the M1 | keep it; be ready to explain both machines |

@@ -7,3 +7,5 @@ __pycache__/
 models/*
 !models/test/
 gpu_results/
+# archives of results (may contain machine paths)
+*.zip

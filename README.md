@@ -244,8 +244,20 @@ models/test/  tiny random model + tokenizer, for instant tests
 | Weights file | ~498 MB | 124.4M floats × 4 bytes |
 | KV cache, full 1024 tokens | ~75.5 MB | 12 layers × 2 (K and V) × 1024 positions × 768 numbers × 4 bytes |
 | Scratch memory / arena (buffers + KV cache) | ~110 MB | all buffers sized for 1024 tokens |
-| Decode, 2-core cloud machine | ~38 tokens/s with the KV cache, ~8 without | measured with `--bench` (GPT-2 124M-shaped weights, 10-token prompt) |
-| Memory speed that implies | ~19 GB/s | 38 tokens/s × 498 MB read per token |
-| GPU kernel launches per token | ~124 | 1 embedding + 12 × 10 + final LayerNorm + scores + argmax |
+| GPU kernel launches per token | ~124 | 1 embedding + 12 × 10 + final LayerNorm + scores + argmax (confirmed with Nsight Systems) |
+
+### Measured (real GPT-2 124M, greedy, 40 new tokens; all outputs identical across engines)
+
+| | Apple M1 (8 cores, no AVX2) | Intel Xeon W-2145 (8 cores, AVX2) | NVIDIA RTX 2080 Ti |
+|---|---|---|---|
+| Decode with KV cache | ~43 tokens/s | 120 tokens/s | ~796 tokens/s |
+| Decode without KV cache | 2.8 tokens/s | 22 tokens/s | 122 tokens/s |
+| Memory speed decode uses (tokens/s × 498 MB) | 16–21 GB/s of ~60 measured: **compute-bound** | 59.7 GB/s of 68.1 measured: **memory-bound** | decode matmul at 497 GB/s of 616 peak |
+| Scores vs NumPy reference (float64) | max diff 2.3e-4, same top token | max diff 4.7e-5, same top token | GPU vs CPU: max diff ~2e-4, same top token |
+
+More GPU results (RTX 2080 Ti): every kernel test passes; compute-sanitizer memcheck and racecheck are clean; my one-token
+`gemv_warp` is ~14× faster than cuBLAS for one token, cuBLAS is ~7× faster than my tiled matmul for long prompts; fused flash
+attention is 7.4× faster than the 3-kernel version for a 1024-token prompt. Details and the stories behind them: JOURNEY.md, Stage 9.
+CPU details: OpenMP dynamic scheduling +35% at 8 threads on the M1; cache blocking +51% for a 400-token prompt on the Xeon.
 
 Your own laptop will give different speeds. Run `--bench` and use your numbers.
