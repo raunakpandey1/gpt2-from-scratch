@@ -20,16 +20,16 @@ codebase. Read it once top to bottom, then keep it open while you read the code.
 | Late morning | Section 2 below, with `cpu/gpt2_cpu.hpp` open | You can trace a prompt through `forward()` |
 | Afternoon | `common/cpu_math.hpp`, then `model_file_format.hpp`, `memory_mapped_file.hpp`, `memory_block.hpp` | Every resume keyword of Bullet 1 has a place |
 | Late afternoon | HANDS_ON_CPU.md steps 8–12 (NumPy check, tokenizer test, bench + bandwidth arithmetic, debugger, ASan) | Your own numbers |
-| Evening | RESUME_MAP.md Bullet 1 out loud; BEHAVIORAL.md Q1–Q10 | Say it without reading |
+| Evening | Explain `forward()`, `linear()` and the KV cache out loud, without notes | Say it without reading |
 
 **Day 2: the GPU engine (Bullet 2)**
 | When | Do | Goal |
 |---|---|---|
 | Morning | Section 4 below; then `cuda/gpt2_cuda.cuh` (same steps as the CPU), `kernels_basic.cuh`, `reduce.cuh` | Threads, blocks, warps, shuffles |
 | Late morning | `cuda/matmul.cuh` (tiling, `+1` padding, gemv) | Draw a 32×32 tile on paper |
-| Afternoon | `cuda/attention_naive.cuh` then `cuda/attention.cuh`; do the "two tiles by hand" exercise in BEHAVIORAL Q16 | Online softmax clicks |
+| Afternoon | `cuda/attention_naive.cuh` then `cuda/attention.cuh`; follow `running_max` and `running_sum` through two tiles by hand | Online softmax clicks |
 | Late afternoon | [HANDS_ON_GPU.md](HANDS_ON_GPU.md) on your GPU machine: `--test`, `--bench`, `--info`, Nsight Compute | Your GPU numbers, real Nsight screens |
-| Evening | RESUME_MAP.md Bullet 2 out loud; BEHAVIORAL.md Q11–Q20, the STAR stories, the trap questions | Ready for 15 minutes of follow-ups |
+| Evening | Explain tiling, the one-warp-per-row kernel and online softmax out loud, without notes | Ready for follow-up questions |
 
 ---
 

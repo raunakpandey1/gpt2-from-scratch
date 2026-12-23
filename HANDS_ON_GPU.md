@@ -1,7 +1,7 @@
 # Hands-on: build, test, measure and profile the GPU engine yourself (Linux + NVIDIA GPU)
 
 Do [HANDS_ON_CPU.md](HANDS_ON_CPU.md) first: same ideas, simpler machine. Here every step again says **what it does**,
-**what you should see**, and **what to say**. Results go in the table at the end (and BEHAVIORAL.md §7).
+**what you should see**, and **what to say**. Results go in the table at the end.
 None of these commands has been run on a GPU yet; they follow the README's documented path.
 If something differs, that's a real "problem I hit" story: write down what you saw and what you changed.
 
@@ -163,7 +163,7 @@ for t in 1 2 4 8 16; do echo "threads=$t"; OMP_NUM_THREADS=$t ./build/gpt2_cpu -
 
 ---
 
-## Your GPU numbers (copy into BEHAVIORAL.md §7)
+## Your GPU numbers
 
 | Measurement | Command | Result (GPU: ________ , CPU: ________) |
 |---|---|---|

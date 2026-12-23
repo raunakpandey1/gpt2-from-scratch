@@ -9,3 +9,7 @@ models/*
 gpu_results/
 # archives of results (may contain machine paths)
 *.zip
+
+# personal interview notes (kept locally, not published)
+BEHAVIORAL.md
+RESUME_MAP.md

@@ -22,9 +22,7 @@ The other documents:
   through the code with array sizes, every C++ and CUDA idea used (and where), and a glossary.
 - **[HANDS_ON_CPU.md](HANDS_ON_CPU.md)** / **[HANDS_ON_GPU.md](HANDS_ON_GPU.md)**: every command to build, test, measure and profile,
   with what you should see and what to say about it (GPU guide includes Nsight Compute and Nsight Systems).
-- **[RESUME_MAP.md](RESUME_MAP.md)**: every phrase of the resume bullets mapped to the code, with answers to the follow-up questions.
 - **[JOURNEY.md](JOURNEY.md)**: how the project was built, step by step, the problems along the way, and why each decision was made.
-- **[BEHAVIORAL.md](BEHAVIORAL.md)**: interview questions about this project, with answers you can say out loud and follow-up questions.
 
 ---
 
@@ -163,7 +161,7 @@ with the Files panel, then run these in a cell:
 !pip install safetensors huggingface_hub && python scripts/export_gpt2.py --out models
 !./build/gpt2_cuda --test --model models/gpt2_124M.bin && ./build/gpt2_cuda --bench
 ```
-Write down the numbers `--bench` prints. They are YOUR numbers for interviews (see BEHAVIORAL.md).
+Write down the numbers `--bench` prints.
 
 ### 2g. Debug builds
 ```bash
@@ -214,7 +212,7 @@ function has a comment saying what it does and why it exists. Read in this order
 
 ### If you only have one evening
 Read `cpu/gpt2_cpu.hpp` → `cpu_math.hpp` (just `linear`, `softmax`, `attention`) → run `--bench` with and
-without `--no-kv-cache` → read the first five answers in BEHAVIORAL.md.
+without `--no-kv-cache` → skim JOURNEY.md for why each decision was made.
 
 ---
 

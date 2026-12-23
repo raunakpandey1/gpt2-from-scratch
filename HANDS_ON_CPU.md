@@ -1,7 +1,7 @@
 # Hands-on: build, run, test and measure the CPU engine yourself (Mac, Apple Silicon)
 
 You type every command. Each step says **what it does**, **what you should see**, and **what to say** if an interviewer asks
-"how did you do that?". Write your results in the table at the end; they go into BEHAVIORAL.md §7.
+"how did you do that?". Write your results in the table at the end.
 
 All commands run from the project folder:
 ```bash
@@ -175,7 +175,7 @@ cat cuda/* | grep -v '^\s*$' | wc -l                                            
 
 ---
 
-## Your numbers (copy into BEHAVIORAL.md §7)
+## Your numbers
 
 | Measurement | Command | Mac M1 (8 cores, scalar) |
 |---|---|---|
